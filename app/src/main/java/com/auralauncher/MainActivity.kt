@@ -3,11 +3,16 @@ package com.auralauncher
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
+import android.content.IntentFilter
+import android.provider.Settings.Secure
 import com.auralauncher.backup.LauncherBackup
 import com.auralauncher.widgets.AuraWidgetHostController
 import com.auralauncher.icons.IconPackManager
 import com.auralauncher.icons.InstalledIconPack
+import com.auralauncher.notifications.AuraNotificationListenerService
 import com.auralauncher.backup.LauncherBackupCodec
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -120,6 +125,7 @@ private data class LaunchableApp(
     val packageName: String,
     val icon: Drawable,
     val activityClassName: String = "",
+    val notificationCount: Int = 0
 )
 
 private data class AppFolder(
@@ -130,6 +136,7 @@ private data class AppFolder(
 class MainActivity : ComponentActivity() {
     private lateinit var appState: androidx.compose.runtime.MutableState<List<LaunchableApp>>
     private lateinit var defaultState: androidx.compose.runtime.MutableState<Boolean>
+    private lateinit var notificationAccessState: androidx.compose.runtime.MutableState<Boolean>
     private lateinit var widgetHostController: AuraWidgetHostController
     private lateinit var widgetPlacementsState: androidx.compose.runtime.MutableState<List<WidgetPlacement>>
     private lateinit var wallpaperState: androidx.compose.runtime.MutableState<String?>
@@ -149,6 +156,12 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) {
                 // Keep the previous app list if the package manager fails temporarily.
             }
+        }
+    }
+
+    private val notificationRefreshReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshLaunchableApps()
         }
     }
 
@@ -292,6 +305,10 @@ class MainActivity : ComponentActivity() {
         )
         prefs.edit().putString("widget_placements", WidgetPlacementCodec.encode(widgetPlacementsState.value)).apply()
         defaultState = mutableStateOf(isDefaultHome())
+        notificationAccessState = mutableStateOf(isNotificationAccessEnabled())
+        if (!notificationAccessState.value) {
+            prefs.edit().remove(AuraNotificationListenerService.KEY_COUNTS).apply()
+        }
         appState = mutableStateOf(emptyList())
         val savedWallpaper = File(filesDir, WALLPAPER_FILE_NAME)
         val previousWallpaper = File(filesDir, "$WALLPAPER_FILE_NAME.bak")
@@ -331,6 +348,7 @@ class MainActivity : ComponentActivity() {
                     widgetProviders = widgetHostController.manager.installedProviders.orEmpty(),
                     installedIconPacks = IconPackManager.installedPacks(this),
                     initialIconPack = prefs.getString("icon_pack", null),
+                    notificationAccessEnabled = notificationAccessState.value,
                     swipeLeftEnabled = prefs.getBoolean("gesture_swipe_left", true),
                     doubleTapSettingsEnabled = prefs.getBoolean("gesture_double_tap", true),
                     onSetDefault = ::requestDefaultLauncher,
@@ -338,6 +356,7 @@ class MainActivity : ComponentActivity() {
                     onRemoveWidget = ::removeWidget,
                     onMoveWidget = ::moveWidget,
                     onSelectIconPack = ::saveIconPack,
+                    onOpenNotificationSettings = ::openNotificationAccessSettings,
                     onSaveGestureSettings = { swipe, doubleTap ->
                         prefs.edit().putBoolean("gesture_swipe_left", swipe)
                             .putBoolean("gesture_double_tap", doubleTap).apply()
@@ -402,7 +421,17 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (::widgetHostController.isInitialized) runCatching { widgetHostController.startListening() }
+        val filter = IntentFilter(AuraNotificationListenerService.ACTION_COUNTS_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(notificationRefreshReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(notificationRefreshReceiver, filter)
+        }
+    }
+
     override fun onStop() {
+        runCatching { unregisterReceiver(notificationRefreshReceiver) }
         if (::widgetHostController.isInitialized) widgetHostController.stopListening()
         super.onStop()
     }
@@ -410,6 +439,15 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (::defaultState.isInitialized) defaultState.value = isDefaultHome()
+        if (::notificationAccessState.isInitialized) {
+            val hasNotificationAccess = isNotificationAccessEnabled()
+            notificationAccessState.value = hasNotificationAccess
+            if (!hasNotificationAccess) {
+                getSharedPreferences("aura_preferences", MODE_PRIVATE).edit()
+                    .remove(AuraNotificationListenerService.KEY_COUNTS)
+                    .apply()
+            }
+        }
         refreshLaunchableApps()
     }
 
@@ -552,6 +590,19 @@ class MainActivity : ComponentActivity() {
         refreshLaunchableApps()
     }
 
+    private fun isNotificationAccessEnabled(): Boolean =
+        Secure.getString(contentResolver, "enabled_notification_listeners")
+            ?.split(':')
+            ?.mapNotNull { ComponentName.unflattenFromString(it) }
+            ?.any { it.packageName == packageName } == true
+
+    private fun openNotificationAccessSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            .onFailure {
+                Toast.makeText(this, "Não foi possível abrir as permissões de notificações.", Toast.LENGTH_LONG).show()
+            }
+    }
+
     private fun isDefaultHome(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = getSystemService(RoleManager::class.java)
@@ -622,6 +673,10 @@ class MainActivity : ComponentActivity() {
                 val prefs = getSharedPreferences("aura_preferences", MODE_PRIVATE)
                 val packageName = activityInfo.packageName
                 val iconPack = prefs.getString("icon_pack", null)
+                val counts = runCatching {
+                    JSONObject(prefs.getString(AuraNotificationListenerService.KEY_COUNTS, "{}") ?: "{}")
+                        .optInt(packageName, 0)
+                }.getOrDefault(0)
                 val appIcon = IconPackManager.loadDrawable(
                     this, packageName, activityInfo.name, iconPack
                 ) ?: info.loadIcon(packageManager)
@@ -630,6 +685,7 @@ class MainActivity : ComponentActivity() {
                     packageName = packageName,
                     icon = appIcon,
                     activityClassName = activityInfo.name,
+                    notificationCount = counts
                 )
             }
             .distinctBy { it.packageName }
@@ -708,6 +764,7 @@ private fun AuraLauncher(
     widgetProviders: List<AppWidgetProviderInfo>,
     installedIconPacks: List<InstalledIconPack>,
     initialIconPack: String?,
+    notificationAccessEnabled: Boolean,
     swipeLeftEnabled: Boolean,
     doubleTapSettingsEnabled: Boolean,
     onSetDefault: () -> Unit,
@@ -715,6 +772,7 @@ private fun AuraLauncher(
     onRemoveWidget: (Int) -> Unit,
     onMoveWidget: (WidgetPlacement) -> Unit,
     onSelectIconPack: (String?) -> Unit,
+    onOpenNotificationSettings: () -> Unit,
     onSaveGestureSettings: (Boolean, Boolean) -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
@@ -882,11 +940,13 @@ private fun AuraLauncher(
                     widgetCount = widgetPlacements.size,
                     installedIconPacks = installedIconPacks,
                     selectedIconPack = selectedIconPack,
+                    notificationAccessEnabled = notificationAccessEnabled,
                     swipeLeftEnabled = swipeLeftGestureEnabled,
                     doubleTapSettingsEnabled = doubleTapGestureEnabled,
                     onBack = { persistCurrentSettings(); showSettings = false },
                     onAddWidget = { showWidgetPicker = true },
                     onSelectIconPack = { selectedIconPack = it; onSelectIconPack(it) },
+                    onOpenNotificationSettings = onOpenNotificationSettings,
                     onSwipeLeftGesture = { swipeLeftGestureEnabled = it },
                     onDoubleTapGesture = { doubleTapGestureEnabled = it },
                     onIconSize = { currentIconSize = it },
@@ -1690,6 +1750,22 @@ private fun AppIconArtwork(
             contentDescription = app.title,
             modifier = Modifier.fillMaxSize().clip(shape)
         )
+        if (app.notificationCount > 0) {
+            Box(
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .size(17.dp).clip(CircleShape)
+                    .background(Color(0xFFFF526B))
+                    .border(1.dp, AuraBlack, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (app.notificationCount > 9) "9+" else app.notificationCount.toString(),
+                    color = Color.White,
+                    fontSize = 7.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
     }
 }
 
@@ -1947,6 +2023,7 @@ private fun SettingsScreen(
     widgetCount: Int,
     installedIconPacks: List<InstalledIconPack>,
     selectedIconPack: String?,
+    notificationAccessEnabled: Boolean,
     wallpaperPath: String?,
     onPickWallpaper: () -> Unit,
     onRemoveWallpaper: () -> Unit,
@@ -1955,6 +2032,7 @@ private fun SettingsScreen(
     onBack: () -> Unit,
     onAddWidget: () -> Unit,
     onSelectIconPack: (String?) -> Unit,
+    onOpenNotificationSettings: () -> Unit,
     onSwipeLeftGesture: (Boolean) -> Unit,
     onDoubleTapGesture: (Boolean) -> Unit,
     onIconSize: (Float) -> Unit,
@@ -2407,6 +2485,21 @@ private fun AppIcon(
                 contentDescription = app.title,
                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(17.dp))
             )
+            if (app.notificationCount > 0) {
+                Box(
+                    modifier = Modifier.align(Alignment.TopEnd).size(17.dp)
+                        .clip(CircleShape).background(Color(0xFFFF526B))
+                        .border(1.dp, AuraBlack, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (app.notificationCount > 9) "9+" else app.notificationCount.toString(),
+                        color = Color.White,
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
         if (labels) {
             Spacer(Modifier.height(6.dp))
