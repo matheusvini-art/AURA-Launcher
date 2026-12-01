@@ -2,7 +2,9 @@
 
 AURA é um launcher Android nativo, desenvolvido em Kotlin e Jetpack Compose. Esta variante prioriza reduzir permissões sensíveis.
 
-## Versão 0.5.2 — sem acesso a notificações
+## Versão 0.5.2 — variante sem acesso a notificações
+
+A tela de configurações não oferece mais botão para ativar acesso às notificações. O serviço não está registrado no manifesto desta variante.
 
 Esta variante remove o serviço de leitura de notificações do AndroidManifest. O AURA não deve solicitar acesso especial às notificações nem ler mensagens, códigos de autenticação ou alertas bancários. Os indicadores de notificações ficam indisponíveis.
 
