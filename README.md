@@ -1,50 +1,53 @@
 # AURA Launcher
 
-AURA is a native Android home-screen launcher built with Kotlin and Jetpack Compose. The visual direction combines graphite surfaces, warm stone tones and a restrained terracotta accent, with a dark AMOLED option.
+AURA é um launcher Android nativo, desenvolvido em Kotlin e Jetpack Compose. Esta variante prioriza reduzir permissões sensíveis.
 
-## Current version
+## Versão 0.5.2 — variante sem acesso a notificações
 
-**0.3.1 — visual redesign in development**
+A tela de configurações não oferece mais botão para ativar acesso às notificações. O serviço não está registrado no manifesto desta variante.
 
-### Current features
-- Android Home role request with a result check and system Settings fallback for manufacturer-specific launchers.
-- Redesigned home dashboard with greeting, live clock, date, app-library entry, favorites, recent apps, collections and a bottom dock.
-- Graphite and black AMOLED appearances, five accent colors, icon sizing, grid density and app-label settings.
-- Redesigned personalization screen with theme previews and organized sections.
-- App library with search, All / Favorites / Hidden filters and app tiles.
-- Long-press app actions: favorite, hide/unhide, app info and uninstall request.
-- User-created folders with selected installed apps.
-- Alphabetical and recent-first app ordering.
-- Horizontal swipe to open the app library.
-- Custom adaptive launcher icon.
-- Local preference storage; no analytics, advertising SDK, account or internet permission in this version.
+Esta variante remove o serviço de leitura de notificações do AndroidManifest. O AURA não deve solicitar acesso especial às notificações nem ler mensagens, códigos de autenticação ou alertas bancários. Os indicadores de notificações ficam indisponíveis.
 
-## Build
+**Importante:** remover essa permissão não garante que o Play Protect deixe de exibir avisos. O Play Protect considera também a origem da instalação, a assinatura, a reputação e outros sinais. O APK gerado como debug continua sendo uma compilação de desenvolvimento, não uma versão certificada pela Play Store.
 
-Requirements: Android Studio, JDK 17 and Android SDK 35.
+## Recursos
 
-Open in Android Studio or run:
+- Tela inicial padrão pelo fluxo oficial do Android.
+- Home com relógio, data, busca, favoritos, recentes, pastas e dock.
+- Biblioteca de aplicativos com busca, filtros, favoritos e apps ocultos.
+- Ações por toque longo: fixar, favoritar, ocultar, informações e solicitação de desinstalação pelo Android.
+- Widgets Android reais, com posicionamento e redimensionamento quando o provedor permite.
+- Pacotes de ícones compatíveis com appfilter.xml ADW/Nova.
+- Gestos configuráveis, temas Graphite/AMOLED e personalização de ícones.
+- Papel de parede personalizado pelo seletor do Android.
+- Backup/restauração local de preferências e personalizações.
 
-```bash
+## Privacidade
+
+- Esta variante não declara serviço Notification Listener no manifesto.
+- O manifesto não declara permissão INTERNET, acesso a contatos, localização, câmera ou leitura ampla de arquivos.
+- A seleção de imagens é feita pelo seletor do sistema e a imagem é mantida no armazenamento privado.
+- Não há conta, analytics ou SDK de publicidade.
+- Widgets são fornecidos por outros aplicativos e seu conteúdo é responsabilidade dos respectivos provedores.
+
+## Build e testes
+
+Requisitos: Android Studio, JDK 17 e Android SDK 35.
+
+~~~bash
+gradle testDebugUnitTest
 gradle assembleDebug
-```
+~~~
 
-APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+O APK debug é destinado a testes. Antes de distribuição pública, é necessário validar em aparelhos reais, gerar uma versão release assinada e seguir as políticas aplicáveis da loja.
 
-GitHub Actions builds a debug APK for pushes to `main`, pull requests and manual runs. The artifact is retained for 14 days.
+## Limitações
 
-## Set AURA as the default launcher
+- Papel de parede não incluído no backup.
+- Widgets podem precisar ser adicionados novamente em outro aparelho.
+- Alguns provedores não permitem redimensionamento.
+- CI e testes automatizados não substituem testes físicos.
 
-Open AURA and tap **Definir AURA como principal**. On Android 10 and later, AURA requests the system Home role and checks whether Android granted it after the system confirmation closes. If that role prompt is unavailable on the device, AURA opens the system's Home / Default apps settings as a fallback. Select **AURA Launcher** there.
+## Licença
 
-## Roadmap
-
-Planned work includes Android AppWidgetHost support for real widgets, compatible icon-pack support, drag-and-drop placement and folder editing, notification dots with explicit notification-listener opt-in, backup/restore of layout and deeper gesture customization.
-
-## Privacy
-
-Preferences are stored locally. The app currently has no internet permission, analytics, advertising SDK or user account. App information and uninstall actions are handed to Android system screens.
-
-## License
-
-No license has been selected yet. Do not redistribute modified copies under an assumed license.
+Ainda não foi escolhida uma licença. Não redistribua cópias modificadas presumindo uma licença que não foi declarada.
